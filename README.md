@@ -1,23 +1,26 @@
-# Sprint 87 — Behavioral Adequacy Lab
+# AgentTopology-Shield Multi-Agent Framework
 
-A small, deterministic Python experiment demonstrating the difference between a test suite passing against a reference implementation and the same suite detecting behavioral faults.
+AgentTopology-Shield is a fault-tolerant multi-agent architecture with 7 specialized agents and modular skills.
 
-## Run
+## 7 Specialized AI Agents Architecture
 
-```bash
-python -m unittest -v
-python adequacy_lab.py
-```
+1. Orchestrator Master Agent: Task Planner and execution workflow engine.
+2. ContextRouter Agent: Token compression and model selection specialist.
+3. State & Rollback Shield Agent: State ledger for atomic state rollbacks.
+4. Tool Schema & Validator Agent: Pre-execution guard and schema repair.
+5. Memory Graph Agent: Long-context recall and dual-memory system.
+6. Consensus & Verification Agent: Factual evaluator and self-reflection engine.
+7. HITL Guard Agent: Human-in-the-loop escalation safety.
 
-## Experiment
+## Modular Skills Matrix
 
-- 6 hand-authored synthetic policy cases
-- 5 hand-authored behavioral mutants
-- 4 test-suite selections
-- 8 automated unit tests
+- skill_token_pruning: Token compression engine.
+- skill_dag_snapshot: SQLite state snapshotting.
+- skill_atomic_rollback: Pre-step memory state restoration.
+- skill_schema_repair: JSON schema validator and auto-repair.
+- skill_dual_memory_graph: Semantic facts and episodic memory graph.
+- skill_model_router: Task complexity classifier.
 
-The full synthetic suite kills all 5 mutants. The smoke and ordinary suites both pass against the reference implementation but kill only 2/5 mutants (40% kill-completeness against this full-suite oracle). The boundary suite kills 4/5 (80%).
+## Quick Start
 
-## Important limitations
-
-This is a teaching/research harness, not a production test-generation engine. The cases and mutants are manually authored, the full suite is treated as the oracle, equivalent mutants have not been independently adjudicated, and no external repository or independent benchmark has been tested. The broad idea overlaps established mutation testing and recent requirement-to-test adequacy research. No novelty or patentability claim is made.
+Run `python3 agentshield_multiagent.py` to execute the multi-agent workflow.
