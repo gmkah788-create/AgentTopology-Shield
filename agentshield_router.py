@@ -1,9 +1,3 @@
-"""
-AgentShield Router: Unified Production Module (v1.1 Enterprise Thread-Safe Edition)
-Combines ContextRouter-API (token compression & dynamic model routing)
-with AgentShield-Core (transactional state logging, atomic step rollback, & adaptive fallback).
-"""
-
 import sqlite3
 import json
 import time
@@ -73,8 +67,7 @@ class AgentShieldCore:
     """
     Transactional State-Checkpoint & Failure-Recovery Engine.
     Logs execution DAG steps to SQLite and provides atomic rollback
-    and fallback rerouting upon tool failure or anomaly.
-    Uses Thread-Local SQLite WAL connections for 1,000+ concurrent user safety.
+    and fallback rerouting upon tool failure or anomaly. Thread-safe WAL implementation.
     """
     def __init__(self, db_path: str = ":memory:"):
         self.db_path = db_path
