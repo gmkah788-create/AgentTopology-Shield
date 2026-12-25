@@ -1,9 +1,14 @@
+"""
+AgentShield Router: Unified Production Module
+Combines ContextRouter-API (token compression & dynamic model routing)
+with AgentShield-Core (transactional state logging, atomic step rollback, & adaptive fallback).
+"""
+
 import sqlite3
 import json
 import time
 import uuid
 import re
-import threading
 from typing import Dict, Any, Callable, Tuple, Optional
 
 class ContextRouterAPI:
@@ -20,6 +25,7 @@ class ContextRouterAPI:
         """Strips redundant filler phrases, excess whitespace, and duplicate headers."""
         if not text:
             return ""
+        # Remove common conversational padding and excessive spaces
         text = re.sub(r'\r\n|\r', '\n', text)
         lines = [line.strip() for line in text.split('\n') if line.strip()]
         cleaned = " ".join(lines)
@@ -31,6 +37,7 @@ class ContextRouterAPI:
         for pattern in filler_patterns:
             cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE)
         
+        # Collapse multiple spaces
         cleaned = re.sub(r'\s+', ' ', cleaned).strip()
         return cleaned
 
@@ -67,23 +74,16 @@ class AgentShieldCore:
     """
     Transactional State-Checkpoint & Failure-Recovery Engine.
     Logs execution DAG steps to SQLite and provides atomic rollback
-    and fallback rerouting upon tool failure or anomaly. Thread-safe WAL implementation.
+    and fallback rerouting upon tool failure or anomaly.
     """
     def __init__(self, db_path: str = ":memory:"):
         self.db_path = db_path
-        self._local = threading.local()
+        self.conn = sqlite3.connect(self.db_path)
         self._init_db()
 
-    def _get_conn(self) -> sqlite3.Connection:
-        if not hasattr(self._local, "conn") or self._local.conn is None:
-            self._local.conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            self._local.conn.execute("PRAGMA journal_mode=WAL;")
-        return self._local.conn
-
     def _init_db(self):
-        conn = self._get_conn()
-        with conn:
-            conn.execute("""
+        with self.conn:
+            self.conn.execute("""
                 CREATE TABLE IF NOT EXISTS state_checkpoints (
                     checkpoint_id TEXT PRIMARY KEY,
                     step_number INTEGER NOT NULL,
@@ -92,7 +92,7 @@ class AgentShieldCore:
                     timestamp REAL NOT NULL
                 )
             """)
-            conn.execute("""
+            self.conn.execute("""
                 CREATE TABLE IF NOT EXISTS tool_logs (
                     log_id TEXT PRIMARY KEY,
                     step_number INTEGER NOT NULL,
@@ -107,17 +107,15 @@ class AgentShieldCore:
 
     def save_checkpoint(self, step_number: int, agent_state: Dict[str, Any], context: Dict[str, Any]) -> str:
         checkpoint_id = f"chk_{step_number}_{uuid.uuid4().hex[:8]}"
-        conn = self._get_conn()
-        with conn:
-            conn.execute(
+        with self.conn:
+            self.conn.execute(
                 "INSERT INTO state_checkpoints VALUES (?, ?, ?, ?, ?)",
                 (checkpoint_id, step_number, json.dumps(agent_state), json.dumps(context), time.time())
             )
         return checkpoint_id
 
     def rollback(self, step_number: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        conn = self._get_conn()
-        cursor = conn.cursor()
+        cursor = self.conn.cursor()
         cursor.execute(
             "SELECT agent_state, context_snapshot FROM state_checkpoints WHERE step_number <= ? ORDER BY step_number DESC LIMIT 1",
             (step_number,)
@@ -140,15 +138,15 @@ class AgentShieldCore:
         
         chk_id = self.save_checkpoint(step_number, agent_state, context)
         log_id = f"log_{uuid.uuid4().hex[:8]}"
-        conn = self._get_conn()
         
         try:
             result = primary_fn(**inputs)
+            # Detect explicit error structures in payload
             if isinstance(result, dict) and result.get("error"):
                 raise RuntimeError(f"Tool returned error payload: {result.get('error')}")
                 
-            with conn:
-                conn.execute(
+            with self.conn:
+                self.conn.execute(
                     "INSERT INTO tool_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (log_id, step_number, tool_name, json.dumps(inputs), json.dumps(result), "SUCCESS", None, time.time())
                 )
@@ -156,12 +154,13 @@ class AgentShieldCore:
             
         except Exception as e:
             error_msg = str(e)
-            with conn:
-                conn.execute(
+            with self.conn:
+                self.conn.execute(
                     "INSERT INTO tool_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (log_id, step_number, tool_name, json.dumps(inputs), None, "FAILED", error_msg, time.time())
                 )
             
+            # Atomic step rollback
             restored_state, restored_context = self.rollback(step_number - 1 if step_number > 0 else 0)
             if not restored_state:
                 restored_state, restored_context = agent_state, context
@@ -170,8 +169,8 @@ class AgentShieldCore:
                 try:
                     fallback_result = fallback_fn(**inputs)
                     fb_log_id = f"log_fb_{uuid.uuid4().hex[:8]}"
-                    with conn:
-                        conn.execute(
+                    with self.conn:
+                        self.conn.execute(
                             "INSERT INTO tool_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                             (fb_log_id, step_number, f"{tool_name}_fallback", json.dumps(inputs), json.dumps(fallback_result), "SUCCESS_FALLBACK", None, time.time())
                         )
@@ -200,13 +199,16 @@ class AgentShieldRouter:
         context: Dict[str, Any]
     ) -> Dict[str, Any]:
         
+        # Phase 1: Context Routing & Optimization
         route_meta = self.router.process(prompt)
         
+        # Inject routing metadata into context
         enriched_context = dict(context)
         enriched_context["routed_model"] = route_meta["selected_model"]
         enriched_context["prompt_tokens_raw"] = route_meta["raw_tokens"]
         enriched_context["prompt_tokens_compressed"] = route_meta["compressed_tokens"]
 
+        # Phase 2: Transactional Step Execution with Rollback Protection
         result, new_state, new_context, exec_status = self.shield.execute_tool(
             step_number=step_number,
             tool_name=tool_name,

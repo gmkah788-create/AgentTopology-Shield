@@ -1,7 +1,17 @@
 """
-AgentTopology-Shield: Multi-Agent & Modular Skills Architecture Extension (v1.1 Enterprise)
+AgentTopology-Shield: Multi-Agent & Modular Skills Architecture Extension
+==========================================================================
 An enterprise-grade autonomous multi-agent framework featuring atomic DAG state 
 rollbacks, semantic context pruning, dynamic tool schema repair, and dual memory graphs.
+
+Agents Included:
+  1. Orchestrator Master Agent (Task Planner & Execution Graph Engine)
+  2. ContextRouter Agent (Token Pruning & Dynamic LLM Router)
+  3. State & Rollback Shield Agent (SQLite WAL Atomic Ledger & Guard)
+  4. Tool Schema & Validator Agent (Pre-execution Validation & Schema Repair)
+  5. Memory Graph Agent (Semantic Facts & Episodic Bubbles Specialist)
+  6. Consensus & Verification Agent (Self-Reflective Fact Checker)
+  7. HITL Guard Agent (Human-in-the-Loop Escalation & Safety Engine)
 """
 
 import sqlite3
@@ -9,7 +19,6 @@ import json
 import time
 import re
 import hashlib
-import threading
 from typing import Dict, Any, List, Optional, Tuple, Callable
 
 # ==========================================
@@ -25,6 +34,7 @@ class ShieldSkills:
         original_tokens = len(prompt.split())
         cleaned = re.sub(r'\n{3,}', '\n\n', prompt)
         cleaned = re.sub(r'[ \t]+', ' ', cleaned)
+        # Strip common low-signal conversational filler
         filler_patterns = [
             r"As an AI language model,?\s*",
             r"Please note that it is important to understand that\s*",
@@ -52,12 +62,14 @@ class ShieldSkills:
         try:
             data = json.loads(raw_json_str)
         except json.JSONDecodeError:
+            # Attempt regex repair for trailing commas or unquoted keys
             repaired = re.sub(r',\s*([}\]])', r'\1', raw_json_str)
             try:
                 data = json.loads(repaired)
             except Exception:
                 data = {}
 
+        # Enforce required schema defaults
         for key, default_val in expected_schema.items():
             if key not in data:
                 data[key] = default_val
@@ -67,7 +79,7 @@ class ShieldSkills:
     def skill_dag_snapshot(db_path: str, session_id: str, step_name: str, state_data: Dict[str, Any]) -> str:
         """Captures an ACID-compliant SQLite WAL state snapshot before execution."""
         state_hash = hashlib.sha256(json.dumps(state_data, sort_keys=True).encode()).hexdigest()[:12]
-        with sqlite3.connect(db_path, check_same_thread=False) as conn:
+        with sqlite3.connect(db_path) as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             cursor = conn.cursor()
             cursor.execute("""
@@ -90,7 +102,7 @@ class ShieldSkills:
     @staticmethod
     def skill_atomic_rollback(db_path: str, session_id: str) -> Optional[Dict[str, Any]]:
         """Restores state to the last verified DAG snapshot upon tool execution failure."""
-        with sqlite3.connect(db_path, check_same_thread=False) as conn:
+        with sqlite3.connect(db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT state_json, step_name FROM state_dag 
@@ -159,7 +171,7 @@ class ConsensusVerificationAgent:
     def verify_output(self, output: Dict[str, Any], ground_truth_key: str, memory_agent: MemoryGraphAgent) -> bool:
         expected = memory_agent.query_memory(ground_truth_key)
         if expected is None:
-            return True
+            return True  # No constraint set
         actual = str(output.get(ground_truth_key, ""))
         return actual.strip().lower() == expected.strip().lower()
 
@@ -196,20 +208,25 @@ class OrchestratorMasterAgent:
             raw_prompt = step.get("prompt", "")
             expected_schema = step.get("schema", {})
             
+            # Step 1: Context Compression & Model Routing
             route_res = self.router.process_prompt(raw_prompt, complexity)
             print(f"[{step_name}] Router Selected: {route_res['selected_model']} (Pruned: {route_res['compression_achieved']})")
 
+            # Step 2: Snapshot State before Execution
             snap_hash = self.shield.checkpoint(session_id, step_name, current_state)
             print(f"[{step_name}] SQLite State Snapshot Created (Hash: {snap_hash})")
 
+            # Step 3: Tool Execution Simulation with Fault Handling
             try:
                 simulated_fault = step.get("simulate_fault", False)
                 if simulated_fault:
                     raise TimeoutError("HTTP 504 Gateway Timeout during LLM API call!")
 
+                # Validate & Repair Tool Schema Output
                 raw_tool_out = step.get("simulated_output", "{}")
                 validated = self.validator.validate_and_repair(raw_tool_out, expected_schema)
                 
+                # Update State
                 current_state["completed_steps"].append({"step": step_name, "result": validated["payload"]})
                 self.memory.log_episode(step_name, validated["payload"])
                 print(f"[{step_name}] Executed & Validated Successfully.")
@@ -219,7 +236,36 @@ class OrchestratorMasterAgent:
                 print(f"🔄 Executing Atomic State Rollback via AgentShield-Core...")
                 restored_state = self.shield.rollback(session_id)
                 
+                # Check Escalation
                 if self.hitl.check_escalation(retry_count=3):
                     return {"status": "ESCALATED_TO_HUMAN", "failed_at": step_name, "restored_state": restored_state}
 
         return {"status": "SUCCESS", "final_state": current_state}
+
+# ==========================================
+# 3. VERIFICATION & TEST RUNNER
+# ==========================================
+
+if __name__ == "__main__":
+    orchestrator = OrchestratorMasterAgent("multiagent_test.db")
+    
+    sample_workflow = [
+        {
+            "name": "Parse_User_Input",
+            "prompt": "Please note that it is important to understand that user wants financial summary for Q4.",
+            "complexity": "low",
+            "schema": {"quarter": "Q4", "year": 2026},
+            "simulated_output": '{"quarter": "Q4"}'  # Missing 'year', auto-repaired by SchemaValidator
+        },
+        {
+            "name": "Execute_Database_Query",
+            "prompt": "Fetch revenue data for Q4 from remote API.",
+            "complexity": "high",
+            "simulate_fault": True  # Simulates API failure triggering atomic state rollback
+        }
+    ]
+
+    result = orchestrator.execute_workflow("session_demo_99", "Generate Q4 Financial Report", sample_workflow)
+    print("\nWorkflow Final Execution Summary:")
+    print(json.dumps(result, indent=2))
+""",TargetFile:
